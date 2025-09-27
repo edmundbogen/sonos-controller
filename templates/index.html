@@ -1,0 +1,176 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Sonos Controller</title>
+    <style>
+        body { font-family: Arial, sans-serif; margin: 20px; background: #f5f5f5; }
+        .container { max-width: 800px; margin: 0 auto; }
+        .speaker-card { background: white; margin: 10px 0; padding: 20px; border-radius: 8px; box-shadow: 0 2px 4px rgba(0,0,0,0.1); }
+        .controls { display: flex; gap: 10px; margin: 10px 0; flex-wrap: wrap; }
+        button { padding: 10px 15px; border: none; border-radius: 4px; cursor: pointer; font-size: 14px; }
+        .play-btn { background: #4CAF50; color: white; }
+        .pause-btn { background: #ff9800; color: white; }
+        .mute-btn { background: #f44336; color: white; }
+        .discover-btn { background: #2196F3; color: white; }
+        .volume-control { display: flex; align-items: center; gap: 10px; margin: 10px 0; }
+        .volume-slider { flex: 1; max-width: 200px; }
+        .track-info { background: #f9f9f9; padding: 10px; border-radius: 4px; margin: 10px 0; }
+        .status { font-weight: bold; color: #333; }
+        .error { color: #f44336; }
+        .success { color: #4CAF50; }
+        h1 { color: #333; text-align: center; }
+        .refresh-section { text-align: center; margin: 20px 0; }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>🎵 Sonos Controller</h1>
+
+        <div class="refresh-section">
+            <button class="discover-btn" onclick="discoverSpeakers()">🔍 Discover Speakers</button>
+            <button class="discover-btn" onclick="refreshAll()">🔄 Refresh All</button>
+        </div>
+
+        <div id="speakers-container">
+            <p>Loading speakers...</p>
+        </div>
+    </div>
+
+    <script>
+        let speakers = [];
+
+        async function apiCall(url, method = 'GET', data = null) {
+            try {
+                const options = {
+                    method: method,
+                    headers: { 'Content-Type': 'application/json' }
+                };
+                if (data) options.body = JSON.stringify(data);
+
+                const response = await fetch(url, options);
+                return await response.json();
+            } catch (error) {
+                console.error('API call failed:', error);
+                return { error: error.message };
+            }
+        }
+
+        async function loadSpeakers() {
+            const result = await apiCall('/api/speakers');
+            if (Array.isArray(result)) {
+                speakers = result;
+                await displaySpeakers();
+            }
+        }
+
+        async function displaySpeakers() {
+            const container = document.getElementById('speakers-container');
+
+            if (speakers.length === 0) {
+                container.innerHTML = '<p>No speakers found. Try discovering speakers.</p>';
+                return;
+            }
+
+            let html = '';
+            for (const speaker of speakers) {
+                const status = await getSpeakerStatus(speaker);
+                html += createSpeakerCard(speaker, status);
+            }
+            container.innerHTML = html;
+        }
+
+        async function getSpeakerStatus(speakerName) {
+            return await apiCall(`/api/speaker/${encodeURIComponent(speakerName)}/status`);
+        }
+
+        function createSpeakerCard(speakerName, status) {
+            if (status.error) {
+                return `
+                    <div class="speaker-card">
+                        <h3>${speakerName}</h3>
+                        <p class="error">Error: ${status.error}</p>
+                    </div>
+                `;
+            }
+
+            return `
+                <div class="speaker-card">
+                    <h3>🔊 ${speakerName}</h3>
+
+                    <div class="track-info">
+                        <div><strong>Track:</strong> ${status.track}</div>
+                        <div><strong>Artist:</strong> ${status.artist}</div>
+                        <div><strong>Album:</strong> ${status.album}</div>
+                        <div><strong>Time:</strong> ${status.position} / ${status.duration}</div>
+                        <div class="status">Status: ${status.state}</div>
+                    </div>
+
+                    <div class="controls">
+                        <button class="play-btn" onclick="playSpeaker('${speakerName}')">▶️ Play</button>
+                        <button class="pause-btn" onclick="pauseSpeaker('${speakerName}')">⏸️ Pause</button>
+                        <button class="mute-btn" onclick="toggleMute('${speakerName}')">${status.muted ? '🔇 Unmute' : '🔊 Mute'}</button>
+                    </div>
+
+                    <div class="volume-control">
+                        <span>Volume:</span>
+                        <input type="range" class="volume-slider" min="0" max="100" value="${status.volume}"
+                               onchange="setVolume('${speakerName}', this.value)">
+                        <span>${status.volume}%</span>
+                    </div>
+                </div>
+            `;
+        }
+
+        async function playSpeaker(speakerName) {
+            const result = await apiCall(`/api/speaker/${encodeURIComponent(speakerName)}/play`, 'POST');
+            if (result.success) {
+                await refreshSpeaker(speakerName);
+            }
+        }
+
+        async function pauseSpeaker(speakerName) {
+            const result = await apiCall(`/api/speaker/${encodeURIComponent(speakerName)}/pause`, 'POST');
+            if (result.success) {
+                await refreshSpeaker(speakerName);
+            }
+        }
+
+        async function setVolume(speakerName, volume) {
+            await apiCall(`/api/speaker/${encodeURIComponent(speakerName)}/volume`, 'POST', { volume: parseInt(volume) });
+        }
+
+        async function toggleMute(speakerName) {
+            const result = await apiCall(`/api/speaker/${encodeURIComponent(speakerName)}/mute`, 'POST');
+            if (result.success) {
+                await refreshSpeaker(speakerName);
+            }
+        }
+
+        async function refreshSpeaker(speakerName) {
+            const status = await getSpeakerStatus(speakerName);
+            const speakerCard = document.querySelector(`h3:contains("${speakerName}")`);
+            if (speakerCard) {
+                const card = speakerCard.closest('.speaker-card');
+                card.outerHTML = createSpeakerCard(speakerName, status);
+            }
+        }
+
+        async function discoverSpeakers() {
+            await apiCall('/api/discover', 'POST');
+            await loadSpeakers();
+        }
+
+        async function refreshAll() {
+            await displaySpeakers();
+        }
+
+        // Load speakers on page load
+        loadSpeakers();
+
+        // Auto-refresh every 30 seconds
+        setInterval(refreshAll, 30000);
+    </script>
+</body>
+</html>
